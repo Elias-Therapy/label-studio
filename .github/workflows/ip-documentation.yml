@@ -1,0 +1,59 @@
+name: Generate IP Documentation Package
+
+on:
+  workflow_dispatch: # Allows manual trigger from the Actions tab
+  push:
+    tags:
+      - 'v*' # Runs automatically when you push a version tag (e.g., v1.0.0)
+
+permissions:
+  contents: write
+  security-events: read
+
+jobs:
+  build-ip-bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full git history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Required to pull the entire commit history
+
+      - name: Create IP Audit Directory
+        run: mkdir -p ip-audit
+
+      - name: 1. Extract Authorship & Commit Logs
+        run: |
+          git log --pretty=format:"%H | %ad | %an <%ae> | %s" --date=iso > ip-audit/commit_history.txt
+          git shortlog -sn --all --no-merges > ip-audit/contributors.txt
+
+      - name: 2. Generate SBOM & License Report
+        uses: anchore/sbom-action@v0
+        with:
+          format: spdx-json
+          output-file: ip-audit/sbom_licenses.spdx.json
+
+      - name: 3. Create Clean Source Snapshot
+        run: |
+          git archive --format=zip --output=ip-audit/source_snapshot.zip HEAD
+
+      - name: 4. Include Human-Written IP Summary (if present)
+        run: |
+          if [ -f "IP_DOCUMENTATION.md" ]; then
+            cp IP_DOCUMENTATION.md ip-audit/
+          fi
+
+      - name: 5. Bundle & Generate SHA-256 Checksum
+        run: |
+          ZIP_NAME="ip-audit-package-${{ github.event.repository.name }}-${{ github.ref_name }}.zip"
+          zip -r "$ZIP_NAME" ip-audit/
+          sha256sum "$ZIP_NAME" > "${ZIP_NAME}.sha256"
+
+      - name: Upload IP Audit Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ip-audit-bundle-${{ github.event.repository.name }}
+          path: |
+            ip-audit-package-*.zip
+            ip-audit-package-*.zip.sha256
+          retention-days: 30
